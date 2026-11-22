@@ -292,6 +292,12 @@ html {
   background-color: #f1f5f9;
 }
 
+.badge-finalist {
+    background-color: #e0e7ff;
+    color: #3730a3;
+    border-color: #c7d2fe;
+}
+
 .achievements-text {
   flex: 1;
 }
