@@ -66,7 +66,10 @@ class PortfolioAPITestMixin:
                 self.assertEqual(getattr(self.client, method)(url).status_code, status.HTTP_404_NOT_FOUND)
 
     def test_guest_and_visitor_cannot_write(self):
-        for user in (None, self.visitor):
+        for user, expected_status in (
+            (None, status.HTTP_401_UNAUTHORIZED),
+            (self.visitor, status.HTTP_403_FORBIDDEN),
+        ):
             self.client.force_authenticate(user=user)
             for method, url, payload in (
                 ("post", self.list_url, self.payload),
@@ -76,7 +79,7 @@ class PortfolioAPITestMixin:
             ):
                 with self.subTest(user=user, method=method):
                     response = getattr(self.client, method)(url, payload, format="json")
-                    self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+                    self.assertEqual(response.status_code, expected_status)
         self.assertEqual(self.model.objects.count(), 1)
         self.record.refresh_from_db()
         self.assertEqual(getattr(self.record, self.name_field), self.initial_data[self.name_field])
@@ -150,7 +153,7 @@ class PortfolioAPITestMixin:
         self.assertEqual(getattr(self.record, self.name_field), self.initial_data[self.name_field])
 
     def test_star_requires_login_and_toggles_for_current_user(self):
-        self.assertEqual(self.client.post(self.star_url).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(self.star_url).status_code, status.HTTP_401_UNAUTHORIZED)
         self.client.force_authenticate(user=self.visitor)
         response = self.client.post(self.star_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -358,6 +361,23 @@ class EducationAPITest(PortfolioAPITestMixin, APITestCase):
         ({"ended_at": ""}, "ended_at"),
         ({"ended_at": "2019-12-31"}, "ended_at"),
     ]
+
+    def test_owner_token_allows_create_until_logout(self):
+        login = self.client.post(reverse("api:api_token_auth"), {
+            "username": self.owner.username, "password": "test-password",
+        }, format="json")
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {login.data['token']}")
+
+        created = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(Education.objects.filter(pk=created.data["id"]).exists())
+
+        logout = self.client.post(reverse("api:api_logout"))
+        self.assertEqual(logout.status_code, status.HTTP_204_NO_CONTENT)
+        rejected = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(rejected.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(Education.objects.count(), 2)
 
     def test_partial_date_updates_validate_against_existing_dates(self):
         self.client.force_authenticate(user=self.editor)
